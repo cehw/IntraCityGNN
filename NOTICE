@@ -1,0 +1,23 @@
+IntraCityGNN adapts code and a subset of the data from
+Han Wang (2025), Scripts for Intra-city GNN, Zenodo.
+https://doi.org/10.5281/zenodo.17900788
+
+The record identifies the archived material as Creative Commons
+Attribution 4.0 International (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+
+Observations were originally collected by the Hong Kong Observatory.
+The included sample retains 168 hours, 16 stations and nine fields from
+the deposited array. Values and station order are unchanged. The sample
+is packaged as a compressed NumPy archive with field names, start time
+and chronological split boundaries.
+
+Changes include a reconstructed data loader, common model and training
+interfaces, explicit graph and window conventions, an Optuna search,
+validation-based ensemble selection and inference from new observations.
+
+Related research
+Han Wang, Jianheng Tang, Jize Zhang and Jiachuan Yang (2026).
+Intra-city scale graph neural networks enhance short-term air temperature
+forecasting. Atmospheric Chemistry and Physics, 26, 947–961.
+https://doi.org/10.5194/acp-26-947-2026

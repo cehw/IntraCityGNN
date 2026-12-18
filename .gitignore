@@ -1,0 +1,17 @@
+_tmp/
+_trash/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+data/
+runs/
+*.pth
+*.npy
+*.npz
+!examples/hko-week.npz
+*.zip
+docs/private/

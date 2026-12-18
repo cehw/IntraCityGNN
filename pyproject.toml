@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "intracity-gnn"
+version = "0.2.0"
+description = "Multi-station air temperature forecasting with recurrent and graph neural networks"
+readme = "docs/README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "torch>=2.4", "torch-geometric>=2.6", "optuna>=4,<5"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.setuptools]
+packages = ["intracity_gnn"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,3 +1,7 @@
+The MIT License in LICENSE covers the IntraCityGNN software and its
+documentation. The bundled observation sample retains its separate
+Creative Commons Attribution 4.0 International (CC BY 4.0) terms.
+
 IntraCityGNN adapts code and a subset of the data from
 Han Wang (2025), Scripts for Intra-city GNN, Zenodo.
 https://doi.org/10.5281/zenodo.17900788
@@ -6,7 +10,8 @@ The record identifies the archived material as Creative Commons
 Attribution 4.0 International (CC BY 4.0).
 https://creativecommons.org/licenses/by/4.0/
 
-Observations were originally collected by the Hong Kong Observatory.
+The Hong Kong Observatory (HKO) originally collected the observations
+in intracity_gnn/hko-week.npz.
 The included sample retains 168 hours, 16 stations and nine fields from
 the deposited array. Values and station order are unchanged. The sample
 is packaged as a compressed NumPy archive with field names, start time

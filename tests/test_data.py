@@ -1,16 +1,13 @@
 """Exercise actual demo data and edge cases at hourly split boundaries."""
 
-from pathlib import Path
-
 import numpy as np
 import pytest
 import torch
 
 from intracity_gnn.data import (
-    FEATURES, Windows, batch_edges, load_data, read_observations, specifications, station_edges,
+    FEATURES, WEEK as DEMO, Windows, batch_edges, load_data, read_observations, specifications,
+    station_edges, write_demo,
 )
-
-DEMO = Path(__file__).resolve().parents[1] / "examples" / "hko-week.npz"
 
 
 def test_week_has_no_target_leakage_or_missing_endpoint():
@@ -41,6 +38,18 @@ def test_one_window_and_impossible_history():
     assert split[0][1].tolist() == [[2, 3, 4, 5, 6, 7]]
     with pytest.raises(ValueError, match="Insufficient"):
         load_data(DEMO, 115)
+
+
+def test_extraction_creates_parent_directories(tmp_path, monkeypatch):
+    from intracity_gnn import data
+
+    with np.load(DEMO) as original:
+        week = original["values"]
+    monkeypatch.setattr(data, "read_archive", lambda path: week)
+    monkeypatch.setattr(data, "START", data.DEMO_START)
+    dest = tmp_path / "new" / "data" / "week.npz"
+    write_demo(tmp_path / "source.npy", dest)
+    np.testing.assert_array_equal(read_observations(dest)[0], week)
 
 
 def test_direction_and_disjoint_batches():

@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import torch
 
-from intracity_gnn.data import load_data
+from intracity_gnn.data import WEEK, load_data
 from intracity_gnn.ensemble import metrics
 from intracity_gnn.train import parser, run
 
@@ -12,9 +12,14 @@ from intracity_gnn.train import parser, run
 @pytest.mark.parametrize("family", ["gsage", "gat", "lstm"])
 def test_real_training_retains_partial_batches(family, tmp_path):
     folder = tmp_path / family
-    args = parser().parse_args(["--family", family, "--hidden", "8", "--epochs", "2",
+    args = parser().parse_args(["--data", str(WEEK), "--family", family, "--hidden", "8", "--epochs", "2",
                                 "--batch-size", "16", "--output", str(folder)])
     result = run(args)
+    graph_settings = {"neighbors", "layers", "dropout", "activation", "batch_norm"}
+    gat_settings = {"heads", "attention_dropout", "gat_graph"}
+    used = set(result["settings"])
+    assert used & graph_settings == (set() if family == "lstm" else graph_settings)
+    assert used & gat_settings == (gat_settings if family == "gat" else set())
     assert 1 <= result["best_epoch"] <= 2
     assert (folder / "model.pth").is_file()
     data = load_data(args.data, args.history)

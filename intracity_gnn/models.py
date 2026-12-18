@@ -79,6 +79,8 @@ def build_model(
     Each row of x is one station's [history, features] sequence. All families
     return [stations across the batch, horizon]. The LSTM uses no graph options.
     Supply self-loops explicitly in edge_index if used by the experiment.
+    With a self-loop, GraphSAGE includes each node in the neighbor mean and
+    also applies a separate root projection (SAGEConv's default root_weight=True).
     PReLU shares one learned slope across graph layers.
     """
     if min(in_dim, hidden, horizon) < 1:
@@ -96,7 +98,7 @@ def build_model(
     inputs = [nn.Linear(in_dim, hidden)]
     outputs = []
     for _ in range(mlp_layers):
-        inputs.extend([nn.Linear(hidden, hidden), act])
+        inputs.extend([act, nn.Linear(hidden, hidden)])
         outputs.extend([nn.Linear(hidden, hidden), act])
     outputs.append(nn.Linear(hidden, horizon))
 

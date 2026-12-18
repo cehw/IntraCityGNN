@@ -32,10 +32,10 @@ Here is a runnable example that prepares a four-station network from the HKO wee
 from pathlib import Path
 
 import numpy as np
-from intracity_gnn.data import FEATURES
+from intracity_gnn.data import FEATURES, WEEK
 
 Path("data").mkdir(exist_ok=True)
-with np.load("examples/hko-week.npz") as hko:
+with np.load(WEEK) as hko:
     values = hko["values"][:, :4, :]
 
 np.savez_compressed(
@@ -54,6 +54,10 @@ python -m intracity_gnn.infer runs/network --data data/network.npz --output runs
 ```
 
 For inference, use the same coordinates, elevations, order and nine inputs as in training. You may omit `train_end` and `val_end`. Supply enough hours up to and including the chosen origin for the longest selected history. No future labels are needed. For example, a 12-hour model forecasting from 23:00 needs observations from 12:00 through 23:00.
+
+Station coordinates and altitudes must remain fixed. Inference accepts exact values and float32 rounding of the same values in either precision direction. The model uses the stored training coordinates and altitude for the static inputs and graph.
+
+Nearest neighbors are determined by Euclidean distance in longitude/latitude degrees. The east–west distance represented by a degree of longitude decreases with latitude. This approximation can change neighbor rankings even in a local network. For high latitudes or a network spanning ±180° longitude, use a suitable projected or geodesic distance before interpreting the graph.
 
 ## Time and scaling
 

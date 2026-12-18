@@ -13,6 +13,7 @@ HORIZON = 6
 START = np.datetime64("2015-01-01T00", "h")
 DEMO_START = np.datetime64("2019-01-29T00", "h")
 DEMO_HOURS = 7 * 24
+WEEK = Path(__file__).resolve().with_name("hko-week.npz")
 
 
 def hour_index(date):
@@ -31,6 +32,7 @@ def write_demo(source, destination):
     """Extract a contiguous week of training observations, retaining float64 precision."""
     start = hour_index(DEMO_START)
     week = read_archive(source)[start:start + DEMO_HOURS]
+    Path(destination).parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(destination, values=week, start=DEMO_START, features=FEATURES,
                         train_end=120, val_end=144)
 
@@ -87,8 +89,10 @@ def specifications(path):
 def station_edges(lon_lat, neighbors, *, symmetric):
     """Return source-to-target edges in degree space with one self-loop per station.
 
-    The original implementation sends each station to its k nearest neighbors.
-    The symmetric variant also adds the reverse of every missing edge.
+    Out-kNN sends each station to its k nearest neighbors. PyG aggregates
+    incoming messages, so a peripheral receiver may see only its self-loop.
+    Reversing these edges gives in-kNN with k other senders per receiver.
+    The symmetric variant adds missing reverse edges and removes duplicates.
     """
     coords = np.asarray(lon_lat, dtype=np.float64)
     count = len(coords)

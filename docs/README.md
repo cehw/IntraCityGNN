@@ -2,20 +2,20 @@
 
 Forecast the next **six hours of air temperature at every station** in a local network. Compare a station-wise LSTM with GraphSAGE and GATv2, search over the history length and graph structure, and combine forecasts from the best validation runs.
 
-Based on [Wang et al. (2026), Atmospheric Chemistry and Physics](https://doi.org/10.5194/acp-26-947-2026). This implementation includes a [week of hourly Hong Kong Observatory data](../examples/hko-week.npz) for 16 stations. All models train locally from scratch.
+Based on [Wang et al. (2026), Atmospheric Chemistry and Physics](https://doi.org/10.5194/acp-26-947-2026). This implementation includes a [week of hourly Hong Kong Observatory data](../intracity_gnn/hko-week.npz) for 16 stations. All models train locally from scratch.
 
 [Use your own observations](data.md) · [Configure the search](search.md) · [Source and attribution](../NOTICE)
 
 ## Run the HKO demo
 
-From the repository root, use a Python 3.10+ virtual environment and a new output directory.
+Install from the repository root in a Python 3.10+ virtual environment. The sample ships with the package, so you can run the second command from any directory. Choose a new output directory.
 
 ```sh
 python -m pip install -e ".[test]"
 python -m intracity_gnn.demo --output runs/hko
 ```
 
-The demo needs only a CPU. After installation it runs offline. It trains four configurations per model family for up to five epochs each, selects two per family by validation RMSE and averages their predictions. A persistence forecast repeats each station's last observed temperature for all six leads.
+The demo runs offline on a CPU after installation. The CLI uses up to two PyTorch CPU threads. Pass `--data path/to/network.npz` to try the same workflow on your own station file. It trains four configurations per model family for up to five epochs each, selects two per family by validation RMSE and averages their predictions. A persistence forecast repeats each station's last observed temperature for all six leads.
 
 Start with `runs/hko/comparison.csv` for held-out scores. Open `runs/hko/gsage/forecast.csv` for the 96 predictions beyond the end of the sample. Each row identifies the station, coordinates, last observed hour, lead, valid time and temperature in °C.
 
@@ -42,9 +42,27 @@ Every station has nine hourly inputs. A shared LSTM encodes each station's own h
 |---|---|---|
 | `lstm` | No exchange between stations | How much can each station predict from its own history? |
 | `gsage` | Mean aggregation on a symmetric nearest-neighbor graph | Does local averaging help? |
-| `gat` | Multi-head GATv2 attention on directed station edges | Does learning a different weight for each incoming neighbor help? |
+| `gat` | Multi-head GATv2 attention on incoming station edges | Does learning a different weight for each incoming neighbor help? |
 
-Graph construction uses Euclidean distances in longitude/latitude degrees, following the study's local geometry. Each station sends to its *k* nearest neighbors and itself. GraphSAGE adds missing reverse edges. GATv2 keeps the original directions. The [model code](../intracity_gnn/models.py) also exposes the last GAT layer's attention coefficients via `return_attention=True`.
+Stations connect by [distance in longitude and latitude degrees](data.md). Every node has one self-loop. GraphSAGE adds missing reverse edges, so each station has at least *k* other neighbors. Its own encoding enters both the neighborhood mean and the separate root projection.
+
+### Which neighbors does GATv2 hear from?
+
+PyG aggregates messages at the receiving end of each edge. The graph option is shared by `train`, `search` and `demo`. Inference reuses the saved choice.
+
+| `--gat-graph` | Messages received by each station, in addition to its own |
+|---|---|
+| `out-knn` (default) | From stations that selected it among their *k* nearest. A station can receive none. |
+| `in-knn` | From exactly its own *k* nearest neighbors. |
+| `symmetric` | From both sets, with duplicates removed. This matches GraphSAGE at the same *k*. |
+
+The default preserves the original edge direction. In the HKO example, station 1 (zero-based) receives only its own message for *k* from 1 to 8. At *k* = 1, seven of the 16 stations have this property. The default GATv2 and GraphSAGE models therefore differ in connectivity as well as aggregation. For a comparison on the same edges, use `--gat-graph symmetric` with the same `--neighbors` value, station set and history length.
+
+```sh
+python -m intracity_gnn.train --family gat --gat-graph symmetric --neighbors 4 --history 12 --epochs 5 --output runs/gat-symmetric
+```
+
+The [model code](../intracity_gnn/models.py) exposes the last GAT layer's attention coefficients via `return_attention=True`.
 
 ## Run individual steps
 
@@ -73,7 +91,8 @@ Training, search and inference accept `--data` for a different network and `--de
 
 | File under a search directory | Contents |
 |---|---|
-| `trials.csv` | Every configuration, seed and best epoch, sorted by validation RMSE |
+| `trials.csv` | Configurations, seeds, epoch counts and validation ranking, followed by failed or interrupted fits |
+| `study.sqlite3` | Local Optuna history for [resuming an interrupted search](search.md) |
 | `search.json` | Selected members, sampler settings, pooled and per-lead scores, MAE and signed bias |
 | `ensemble.npz` | Ensemble forecasts and observations in °C, with valid times |
 | `trial-*/summary.json` | Architecture, station order, training statistics and scores |
@@ -91,7 +110,9 @@ with np.load("runs/hko/gsage/ensemble.npz") as result:
     print(result["target"][0, 0])      # observed temperatures at station 0
 ```
 
-## Research scope and citation
+## License, research scope and citation
+
+The software and documentation use the [MIT License](../LICENSE). The HKO sample retains [CC BY 4.0 attribution](../NOTICE) from the Zenodo record.
 
 This repository implements the modeling workflow with complete forecast windows, explicit graph choices and an Optuna search. For historical experiment settings, predictions and model files, use the [original Zenodo record](https://doi.org/10.5281/zenodo.17900788). New runs can differ from the paper because the input period, graph construction, search and evaluation coverage can differ.
 

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,14 +7,24 @@ name = "intracity-gnn"
 version = "0.2.0"
 description = "Multi-station air temperature forecasting with recurrent and graph neural networks"
 readme = "docs/README.md"
+authors = [{name = "Han Wang"}]
+license = "MIT"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "torch>=2.4", "torch-geometric>=2.6", "optuna>=4,<5"]
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
 
+[project.urls]
+Paper = "https://doi.org/10.5194/acp-26-947-2026"
+"Original archive" = "https://doi.org/10.5281/zenodo.17900788"
+
 [tool.setuptools]
 packages = ["intracity_gnn"]
+
+[tool.setuptools.package-data]
+intracity_gnn = ["hko-week.npz"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

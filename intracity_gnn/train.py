@@ -9,9 +9,12 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from .data import HORIZON, batch_edges, load_data, station_edges
+from .data import HORIZON, WEEK, batch_edges, load_data, station_edges
 from .ensemble import metrics
 from .models import build_model
+
+DEFAULT_GAT_GRAPH = "out-knn"
+GAT_GRAPHS = (DEFAULT_GAT_GRAPH, "in-knn", "symmetric")
 
 
 def predict(model, x, edges):
@@ -27,7 +30,7 @@ def train_epoch(model, loader, edges, optimizer):
         output = predict(model, x.to(edges.device), edges)
         loss = torch.nn.functional.mse_loss(output, y.to(edges.device))
         if not torch.isfinite(loss):
-            raise ValueError("Non-finite loss during training")
+            raise FloatingPointError("Non-finite loss during training")
         loss.backward()
         optimizer.step()
 
@@ -43,6 +46,8 @@ def evaluate(model, loader, edges, data):
         observations.append(y.numpy())
         indices.append(t.numpy())
     prediction = data.degrees(np.concatenate(predictions))
+    if not np.isfinite(prediction).all():
+        raise FloatingPointError("Non-finite model predictions during evaluation")
     target = data.degrees(np.concatenate(observations))
     times = data.dates(np.concatenate(indices))
     return metrics(prediction, target), dict(prediction=prediction, target=target, time=times)
@@ -54,8 +59,13 @@ def build_predictor(settings, coordinates, device):
     if family == "lstm":
         edges = torch.empty((2, 0), dtype=torch.long, device=device)
     else:
-        edges = station_edges(coordinates, settings["neighbors"],
-                              symmetric=family == "gsage").to(device)
+        graph = "symmetric" if family == "gsage" else settings.get("gat_graph", DEFAULT_GAT_GRAPH)
+        if graph not in GAT_GRAPHS:
+            raise ValueError(f"Unknown graph direction: {graph}")
+        edges = station_edges(coordinates, settings["neighbors"], symmetric=graph == "symmetric")
+        if graph == "in-knn":
+            edges = edges.flip(0)
+        edges = edges.to(device)
     options = ("hidden", "layers", "heads", "dropout", "activation", "batch_norm", "attention_dropout")
     model = build_model(family, **{k: settings[k] for k in options if k in settings})
     return model.to(device), edges
@@ -83,15 +93,24 @@ def test_checkpoint(folder, source, device):
     write_summary(folder, summary)
 
 
-def run(args, *, validation_only=False, verbose=True):
+def validate_budget(args):
     if min(args.epochs, args.patience, args.batch_size) < 1:
         raise ValueError("epochs, patience and batch-size must be positive")
+
+
+def run(args, *, validation_only=False, verbose=True):
+    validate_budget(args)
     if not 0 < args.lr < math.inf:
         raise ValueError("Learning rate must be finite and positive")
     torch.manual_seed(args.seed)
     data = load_data(args.data, args.history)
-    settings = {k: v for k, v in vars(args).items() if k not in ("output", "data")}
-    if settings["family"] != "lstm" and settings.get("neighbors") is None:
+    keys = ["family", "epochs", "patience", "batch_size", "seed", "device", "history", "hidden", "lr"]
+    if args.family != "lstm":
+        keys.extend(["neighbors", "layers", "dropout", "activation", "batch_norm"])
+    if args.family == "gat":
+        keys.extend(["heads", "attention_dropout", "gat_graph"])
+    settings = {key: getattr(args, key) for key in keys}
+    if args.family != "lstm" and settings["neighbors"] is None:
         settings["neighbors"] = min(4, len(data.coordinates) - 1)
     model, edges = build_predictor(settings, data.coordinates, args.device)
     training = DataLoader(data.train, batch_size=args.batch_size, shuffle=True)
@@ -134,7 +153,9 @@ def run(args, *, validation_only=False, verbose=True):
 
 
 def common_options(p):
-    p.add_argument("--data", type=Path, default=Path("examples/hko-week.npz"))
+    p.add_argument("--data", type=Path, default=WEEK)
+    p.add_argument("--gat-graph", type=str.lower, choices=GAT_GRAPHS, default=DEFAULT_GAT_GRAPH,
+                   help="GATv2 edges (default: out-knn). GraphSAGE always uses symmetric edges.")
     p.add_argument("--output", type=Path, required=True, help="New output directory")
     p.add_argument("--family", choices=("gsage", "gat", "lstm"), default="gsage")
     p.add_argument("--epochs", type=int, default=3)

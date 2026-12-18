@@ -8,8 +8,15 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .data import read_observations
+from .data import WEEK, read_observations
 from .train import build_predictor, predict
+
+
+def _same_metadata(observed, trained):
+    """Allow exact matches or the rounding of either value to float32."""
+    return np.all((observed == trained)
+                  | (observed == trained.astype(np.float32))
+                  | (observed.astype(np.float32) == trained))
 
 
 def _member(folder, observations, device):
@@ -18,15 +25,19 @@ def _member(folder, observations, device):
     history = settings["history"]
     if len(observations) < history:
         raise ValueError(f"{folder.name} needs {history} hourly observations through the origin")
-    window = observations[-history:]
+    window = observations[-history:].astype(np.float64, copy=True)
     if not np.isfinite(window).all():
         raise ValueError("Forecast history contains non-finite observations")
     coordinates = np.asarray(summary["coordinates"])
-    if window.shape[1] != len(coordinates) or not np.all(window[:, :, 6:8] == coordinates):
+    if window.shape[1] != len(coordinates) or not _same_metadata(window[:, :, 6:8], coordinates):
         raise ValueError("Station coordinates and order must match training throughout the history")
-    if not np.all(window[:, :, 8] == np.asarray(summary["altitude"])):
+    altitude = np.asarray(summary["altitude"])
+    if not _same_metadata(window[:, :, 8], altitude):
         raise ValueError("Station altitude must match training throughout the history")
 
+    # Keep the static features identical to those used for the graph and scaler.
+    window[:, :, 6:8] = coordinates
+    window[:, :, 8] = altitude
     mean = np.asarray(summary["feature_mean"])
     scale = np.asarray(summary["feature_scale"])
     x = torch.as_tensor((window - mean) / scale, dtype=torch.float32, device=device)
@@ -35,7 +46,7 @@ def _member(folder, observations, device):
     model.load_state_dict(state)
     model.eval()
     output = predict(model, x.transpose(0, 1).unsqueeze(0), edges)[0].cpu().numpy()
-    return output * np.float32(scale[0]) + np.float32(mean[0])
+    return coordinates, output * np.float32(scale[0]) + np.float32(mean[0])
 
 
 @torch.inference_mode()
@@ -62,8 +73,8 @@ def forecast(run, data, *, origin=None, device="cpu"):
         members = [run / name for name in names]
     else:
         members = [run]
-    forecasts = [_member(folder, observations, device) for folder in members]
-    return hour, observations[-1, :, 6:8], np.mean(forecasts, axis=0, dtype=np.float64)
+    coordinates, forecasts = zip(*(_member(folder, observations, device) for folder in members))
+    return hour, coordinates[0], np.mean(forecasts, axis=0, dtype=np.float64)
 
 
 def write_csv(output, origin, coordinates, predictions):
@@ -82,7 +93,7 @@ def write_csv(output, origin, coordinates, predictions):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path, help="Training or search output directory")
-    parser.add_argument("--data", type=Path, default=Path("examples/hko-week.npz"))
+    parser.add_argument("--data", type=Path, default=WEEK)
     parser.add_argument("--origin", help="Last observed hour, e.g. 2019-02-03T23 (default: latest)")
     parser.add_argument("--output", type=Path, required=True, help="New forecast CSV file")
     parser.add_argument("--device", default="cpu")

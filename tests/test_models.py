@@ -54,6 +54,21 @@ def test_archived_shared_prelu_and_parameter_names():
     assert gat.state_dict()["GAT_layers.1.weight"].shape == (63, 756)
 
 
+@pytest.mark.parametrize("family", ["gsage", "gat"])
+def test_extra_input_projection_applies_activation_between_linear_layers(family):
+    model = build_model(family, in_dim=2, hidden=2, mlp_layers=1, activation="ReLU")
+    projection = model.MLP_layers_in
+    first, second = [layer for layer in projection if isinstance(layer, torch.nn.Linear)]
+    with torch.no_grad():
+        first.weight.copy_(torch.eye(2))
+        first.bias.zero_()
+        second.weight.copy_(-torch.eye(2))
+        second.bias.fill_(3)
+    # With consecutive linear maps the negative input would yield 4 instead of 3.
+    x = torch.tensor([[[-1.0, 2.0]]])
+    torch.testing.assert_close(projection(x), torch.tensor([[[3.0, 1.0]]]))
+
+
 def test_invalid_graph_options_fail_during_construction():
     with pytest.raises(ValueError, match="activation"):
         build_model("gsage", activation="PReLUMulti")

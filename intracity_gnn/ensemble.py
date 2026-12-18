@@ -52,12 +52,14 @@ def _aligned_run(path, reference):
     return prediction, (time, target)
 
 
-def rank_runs(path):
+def rank_runs(path, names=None):
     """Rank one family by validation RMSE, breaking ties by trial name."""
     folder = Path(path)
     family = stations = reference = None
     trials = []
-    for file in sorted(folder.glob("*/summary.json")):
+    files = (sorted(folder.glob("*/summary.json")) if names is None else
+             [folder / name / "summary.json" for name in names])
+    for file in files:
         summary = json.loads(file.read_text(encoding="utf-8"))
         if family is not None and family != summary["family"]:
             raise ValueError(f"Use one model family per directory: {folder}")
@@ -102,11 +104,10 @@ def combine(folder, selected, *, output=None):
 
 def evaluate_runs(path, top=None):
     folder = Path(path)
-    family, trials = rank_runs(folder)
     search = folder / "search.json"
-    available = len(trials)
-    if search.is_file():
-        available = len(json.loads(search.read_text(encoding="utf-8"))["selected"])
+    metadata = json.loads(search.read_text(encoding="utf-8")) if search.is_file() else {}
+    family, trials = rank_runs(folder, names=metadata.get("completed"))
+    available = len(metadata["selected"]) if metadata else len(trials)
     if top is None:
         top = available
     if not 1 <= top <= min(available, len(trials)):

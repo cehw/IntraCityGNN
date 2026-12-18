@@ -8,12 +8,11 @@ import numpy as np
 import optuna
 import torch
 
-from .data import HORIZON, load_data
+from .data import HORIZON, WEEK, load_data
 from .ensemble import metrics
 from .infer import forecast, write_csv
 from .search import run_search
-
-WEEK = Path("examples/hko-week.npz")
+from .train import DEFAULT_GAT_GRAPH, GAT_GRAPHS
 
 
 def persistence(source):
@@ -27,21 +26,22 @@ def persistence(source):
     return metrics(np.broadcast_to(previous, actual.shape), actual)
 
 
-def run_demo(output, *, trials=4, top=2, epochs=5, seed=42):
+def run_demo(output, *, data=WEEK, trials=4, top=2, epochs=5, seed=42, gat_graph=DEFAULT_GAT_GRAPH):
     if not 1 <= top <= trials or epochs < 1:
         raise ValueError("Require 1 <= top <= trials and at least one epoch")
+    data = Path(data)
+    scores = {"persistence": persistence(data)}
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
-    scores = {"persistence": persistence(WEEK)}
     for family in ("lstm", "gsage", "gat"):
         folder = output / family
         result = run_search(argparse.Namespace(
-            data=WEEK, family=family, output=folder, device="cpu", seed=seed,
+            data=data, family=family, output=folder, device="cpu", seed=seed, gat_graph=gat_graph,
             epochs=epochs, patience=epochs, batch_size=32, profile="demo", trials=trials, top=top,
         ))
         scores[family] = result["ensemble"]
         # Forecast beyond the last observation. Held-out verification uses earlier origins.
-        write_csv(folder / "forecast.csv", *forecast(folder, WEEK))
+        write_csv(folder / "forecast.csv", *forecast(folder, data))
 
     comparison = output / "comparison.csv"
     with comparison.open("w", newline="", encoding="utf-8") as stream:
@@ -59,6 +59,8 @@ def run_demo(output, *, trials=4, top=2, epochs=5, seed=42):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output", type=Path, required=True, help="New demo directory")
+    p.add_argument("--data", type=Path, default=WEEK, help="Hourly station data with splits")
+    p.add_argument("--gat-graph", type=str.lower, choices=GAT_GRAPHS, default=DEFAULT_GAT_GRAPH)
     p.add_argument("--trials", type=int, default=4)
     p.add_argument("--top", type=int, default=2)
     p.add_argument("--epochs", type=int, default=5)

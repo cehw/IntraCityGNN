@@ -7,7 +7,8 @@ import numpy as np
 import pytest
 
 from intracity_gnn import search, train
-from intracity_gnn.demo import WEEK, run_demo
+from intracity_gnn.data import WEEK
+from intracity_gnn.demo import run_demo
 from intracity_gnn.ensemble import evaluate_runs
 from intracity_gnn.infer import forecast
 
@@ -68,11 +69,13 @@ def test_search_respects_a_small_station_network(tmp_path):
                  train_end=28, val_end=40)
     out = tmp_path / "gat"
     args = settings(out, path, "gat", "wide")
+    args.gat_graph = "in-knn"
     args.trials, args.top = 2, 1
     result = search.run_search(args)
     for file in out.glob("*/summary.json"):
         summary = json.loads(file.read_text())
         params = summary["settings"]
+        assert params["gat_graph"] == result["gat_graph"] == "in-knn"
         assert params["neighbors"] == 1
         assert 1 <= params["history"] <= 22
         assert 1 <= params["heads"] <= 12

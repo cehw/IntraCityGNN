@@ -12,6 +12,7 @@ runs/
 *.pth
 *.npy
 *.npz
-!examples/hko-week.npz
+!intracity_gnn/hko-week.npz
+study.sqlite3*
 *.zip
 docs/private/

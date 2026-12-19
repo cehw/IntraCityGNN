@@ -1,29 +1,31 @@
 # IntraCityGNN
 
-Forecast the next **six hours of air temperature at every station** in a local network. Compare a station-wise LSTM with GraphSAGE and GATv2, search over the history length and graph structure, and combine forecasts from the best validation runs.
+Companion code for [Wang et al. (2026), *Atmospheric Chemistry and Physics*](https://doi.org/10.5194/acp-26-947-2026), on forecasting **six-hour-ahead air temperature across an urban weather-station network**. It lets you compare a station-wise LSTM baseline against GraphSAGE and GATv2, search over both lookback length and graph structure, and ensemble the best validation runs.
 
-Based on [Wang et al. (2026), Atmospheric Chemistry and Physics](https://doi.org/10.5194/acp-26-947-2026). This implementation includes a [week of hourly Hong Kong Observatory data](../intracity_gnn/hko-week.npz) for 16 stations. All models train locally from scratch.
+To make it easy to try out right away, the package ships with a [week of hourly Hong Kong Observatory (HKO) data](../intracity_gnn/hko-week.npz) across 16 stations. Everything trains locally from scratch, with no external downloads or pre-trained checkpoints needed.
 
 [Use your own observations](data.md) · [Configure the search](search.md) · [Source and attribution](../NOTICE)
 
-## Run the HKO demo
+## Quick start: run the HKO demo
 
-Install from the repository root in a Python 3.10+ virtual environment. The sample ships with the package, so you can run the second command from any directory. Choose a new output directory.
+Install the package from the repository root inside a Python 3.10+ virtual environment. Because the HKO sample ships inside the package, you can run the demo from any working directory; just point `--output` at a fresh folder:
 
 ```sh
 python -m pip install -e ".[test]"
 python -m intracity_gnn.demo --output runs/hko
 ```
 
-The demo runs offline on a CPU after installation. The CLI uses up to two PyTorch CPU threads. Pass `--data path/to/network.npz` to try the same workflow on your own station file. It trains four configurations per model family for up to five epochs each, selects two per family by validation RMSE and averages their predictions. A persistence forecast repeats each station's last observed temperature for all six leads.
+Once installed, the demo runs completely offline on CPU (the CLI caps PyTorch at two CPU threads to keep small runs predictable). Want to test the same workflow on your own station file? Just pass `--data path/to/network.npz`.
 
-Start with `runs/hko/comparison.csv` for held-out scores. Open `runs/hko/gsage/forecast.csv` for the 96 predictions beyond the end of the sample. Each row identifies the station, coordinates, last observed hour, lead, valid time and temperature in °C.
+For each model family, the demo trains four candidate configurations for up to five epochs, picks the top two by validation RMSE, and averages their forecasts. As a sanity-check baseline, persistence simply holds each station's last observed temperature flat across all six forecast hours.
 
-### What the demo measures
+After it finishes, check `runs/hko/comparison.csv` for the held-out scores, and `runs/hko/gsage/forecast.csv` for the 96 out-of-sample predictions beyond the end of the week (each row gives the station index, coordinates, last observed hour, lead time, valid time and predicted temperature in °C).
 
-The first five days (29 January–2 February 2019) supply training data. The following two days supply validation and test data, respectively. Each held-out day has 19 complete six-hour target windows, issued from 23:00 the previous day through 17:00 that day. The final forecast uses observations through 4 February at 23:00 and covers 5 February from 00:00 through 05:00 on the archive clock. Those future hours are excluded from scoring.
+### What the demo actually measures
 
-An example CPU run with seed 42 gave the following RMSEs in °C. The pooled score weights each station, origin and lead equally.
+The bundled week splits chronologically into five training days (29 January–2 February 2019), one validation day (3 February) and one test day (4 February). Each held-out day gives 19 complete six-hour target windows, issued hourly from 23:00 the previous evening through 17:00 that afternoon. The final forecast in `forecast.csv` starts from 4 February at 23:00 and looks into 5 February (00:00–05:00 on the archive clock), so those future hours are naturally left out of scoring.
+
+Here is what an example CPU run with seed 42 produces (RMSE in °C, pooling every station, origin and lead with equal weight):
 
 | Forecast | 1 h | 3 h | 6 h | Pooled 1–6 h |
 |---|---:|---:|---:|---:|
@@ -32,74 +34,74 @@ An example CPU run with seed 42 gave the following RMSEs in °C. The pooled scor
 | GraphSAGE ensemble | 1.683 | 2.236 | 2.743 | 2.357 |
 | GATv2 ensemble | 2.008 | 2.575 | 3.047 | 2.586 |
 
-Persistence had the lowest one-hour error in this example. The three learned ensembles had lower six-hour errors. A single test day is too short to establish model skill across seasons. Results can vary with software versions and hardware.
+On this short winter week, plain persistence still wins at the 1-hour lead, while the three neural ensembles pull ahead by 3–6 hours. Of course, a single test day cannot establish seasonal skill, so treat this table as a sanity check rather than a benchmark (and expect minor drift across PyTorch versions or hardware).
 
 ## How the models work
 
-Every station has nine hourly inputs. A shared LSTM encodes each station's own history. The two graph models exchange those encodings before a linear head predicts all six temperatures in one pass.
+Each station receives nine hourly input features. A shared LSTM first encodes every station's own history; the two graph models then exchange those representations across the network before a linear head predicts all six future hours in one pass.
 
-| Family | Spatial step | Useful comparison |
+| Family | Spatial step | Question it helps answer |
 |---|---|---|
-| `lstm` | No exchange between stations | How much can each station predict from its own history? |
-| `gsage` | Mean aggregation on a symmetric nearest-neighbor graph | Does local averaging help? |
-| `gat` | Multi-head GATv2 attention on incoming station edges | Does learning a different weight for each incoming neighbor help? |
+| `lstm` | No exchange between stations | How far can each station get from its own history alone? |
+| `gsage` | Mean aggregation on a symmetric nearest-neighbor graph | Does local spatial averaging help? |
+| `gat` | Multi-head GATv2 attention on incoming station edges | Does learning separate weights for incoming neighbors help? |
 
-Stations connect by [distance in longitude and latitude degrees](data.md). Every node has one self-loop. GraphSAGE adds missing reverse edges, so each station has at least *k* other neighbors. Its own encoding enters both the neighborhood mean and the separate root projection.
+Station edges are built from [Euclidean distance in longitude/latitude degrees](data.md), and every station gets a single self-loop. GraphSAGE always symmetrizes the graph by adding any missing reverse edges, so every station sees at least *k* other neighbors (note that with explicit self-loops and PyG's default `root_weight=True`, a station's own encoding enters both the neighborhood mean and the separate root projection).
 
-### Which neighbors does GATv2 hear from?
+### Which neighbors does GATv2 actually listen to?
 
-PyG aggregates messages at the receiving end of each edge. The graph option is shared by `train`, `search` and `demo`. Inference reuses the saved choice.
+In PyTorch Geometric, message passing aggregates at the receiving end of each edge. You can control GATv2's edge direction with `--gat-graph` across `train`, `search` and `demo`, and `infer` automatically reuses whatever choice was saved with the run:
 
-| `--gat-graph` | Messages received by each station, in addition to its own |
+| `--gat-graph` | Incoming messages each station receives (in addition to itself) |
 |---|---|
-| `out-knn` (default) | From stations that selected it among their *k* nearest. A station can receive none. |
-| `in-knn` | From exactly its own *k* nearest neighbors. |
-| `symmetric` | From both sets, with duplicates removed. This matches GraphSAGE at the same *k*. |
+| `out-knn` (default) | From stations that chose it among their *k* nearest (a peripheral station may receive none). |
+| `in-knn` | From its own *k* nearest neighbors. |
+| `symmetric` | From both sets with duplicates removed, matching GraphSAGE at the same *k*. |
 
-The default preserves the original edge direction. In the HKO example, station 1 (zero-based) receives only its own message for *k* from 1 to 8. At *k* = 1, seven of the 16 stations have this property. The default GATv2 and GraphSAGE models therefore differ in connectivity as well as aggregation. For a comparison on the same edges, use `--gat-graph symmetric` with the same `--neighbors` value, station set and history length.
+We keep `out-knn` as the default to stay faithful to the original paper's edge convention, with one quirk worth knowing up front: because PyG aggregates along incoming edges, a remote station that nobody picks as a nearest neighbor only sees its own self-loop. In the HKO network, station 1 (zero-based) receives no neighbor messages at all for *k* from 1 to 8, and at *k* = 1 seven of the 16 stations end up self-only. That means default GATv2 and GraphSAGE differ in graph connectivity as well as aggregation. If you want a fair comparison on identical edges, pass `--gat-graph symmetric` with the same `--neighbors`, station set and history length:
 
 ```sh
 python -m intracity_gnn.train --family gat --gat-graph symmetric --neighbors 4 --history 12 --epochs 5 --output runs/gat-symmetric
 ```
 
-The [model code](../intracity_gnn/models.py) exposes the last GAT layer's attention coefficients via `return_attention=True`.
+If you want to inspect learned spatial weights directly, the [model code](../intracity_gnn/models.py) also exposes the last GAT layer's attention coefficients via `return_attention=True`.
 
-## Run individual steps
+## Running individual steps
 
-**Train a single model** with a 12-hour history. Change `--family` to `lstm` or `gat` to use the same data and scoring procedure.
+**Train a single model** with a 12-hour history (swap `--family` to `lstm` or `gat` to keep the exact same data and scoring pipeline):
 
 ```sh
 python -m intracity_gnn.train --family gsage --history 12 --neighbors 4 --epochs 5 --output runs/single
 ```
 
-**Search and ensemble** one model family. The command runs TPE optimization, restores the best validation epoch for each selected trial and scores the ensemble. The second command recomputes the scores from the saved arrays without training.
+**Search and ensemble** one model family with Optuna TPE. The first command optimizes validation RMSE, restores each selected trial's best validation checkpoint and scores the ensemble on the test split; the second recomputes those scores directly from the saved arrays without retraining:
 
 ```sh
 python -m intracity_gnn.search --family gsage --trials 6 --top 2 --epochs 5 --output runs/tuned
 python -m intracity_gnn.ensemble --runs runs/tuned
 ```
 
-**Predict from a saved run.** Supply either a single run or a completed search directory. This example forecasts the first six test hours. Omitting `--origin` uses the last observation in the input.
+**Forecast from a saved run**, using either a single training folder or a completed search directory. The example below forecasts the first six test hours; leave off `--origin` to forecast right after the final observation in the input file:
 
 ```sh
 python -m intracity_gnn.infer runs/tuned --origin 2019-02-03T23 --output runs/forecast.csv
 ```
 
-Training, search and inference accept `--data` for a different network and `--device cuda:0` for a compatible GPU. See the [input format and examples](data.md) for training and inference-only files.
+All three commands (`train`, `search`, `infer`) accept `--data` for your own network and `--device cuda:0` if you have a compatible GPU. See [the data guide](data.md) for the expected file layout.
 
-## Inspect a search
+## What a search writes to disk
 
 | File under a search directory | Contents |
 |---|---|
-| `trials.csv` | Configurations, seeds, epoch counts and validation ranking, followed by failed or interrupted fits |
-| `study.sqlite3` | Local Optuna history for [resuming an interrupted search](search.md) |
-| `search.json` | Selected members, sampler settings, pooled and per-lead scores, MAE and signed bias |
-| `ensemble.npz` | Ensemble forecasts and observations in °C, with valid times |
-| `trial-*/summary.json` | Architecture, station order, training statistics and scores |
-| `trial-*/model.pth` | Locally trained weights from the lowest validation RMSE epoch |
-| `trial-*/val.npz` and `test.npz` | Validation arrays for each trial and test arrays for selected members |
+| `trials.csv` | All tried configurations, seeds, epoch counts and validation ranking, followed by any failed or interrupted fits |
+| `study.sqlite3` | Local Optuna database for [resuming an interrupted search](search.md) |
+| `search.json` | Selected members, sampler settings, pooled and per-lead RMSE, MAE and signed bias |
+| `ensemble.npz` | Ensemble forecasts and observed temperatures in °C, alongside valid times |
+| `trial-*/summary.json` | Architecture settings, station order, training normalization stats and split scores |
+| `trial-*/model.pth` | Weights from the epoch with the lowest validation RMSE |
+| `trial-*/val.npz` and `test.npz` | Validation arrays for every completed trial, and test arrays for selected members only |
 
-Read a saved forecast cube with NumPy.
+Loading a saved forecast cube in NumPy takes three lines:
 
 ```python
 import numpy as np
@@ -112,10 +114,10 @@ with np.load("runs/hko/gsage/ensemble.npz") as result:
 
 ## License, research scope and citation
 
-The software and documentation use the [MIT License](../LICENSE). The HKO sample retains [CC BY 4.0 attribution](../NOTICE) from the Zenodo record.
+The software and documentation are released under the [MIT License](../LICENSE). The bundled HKO sample retains its [CC BY 4.0 attribution](../NOTICE) from the original Zenodo deposit.
 
-This repository implements the modeling workflow with complete forecast windows, explicit graph choices and an Optuna search. For historical experiment settings, predictions and model files, use the [original Zenodo record](https://doi.org/10.5281/zenodo.17900788). New runs can differ from the paper because the input period, graph construction, search and evaluation coverage can differ.
+This repository provides a clean, self-contained implementation of the workflow with complete six-hour forecast windows, explicit graph options and an Optuna search. If you are looking for the historical experiment settings, archived predictions or original model files from the paper, please use the [original Zenodo record](https://doi.org/10.5281/zenodo.17900788). Fresh runs here can differ from published tables whenever the input period, graph construction, search or evaluation coverage differs.
 
-If you use this work, cite Han Wang, Jianheng Tang, Jize Zhang and Jiachuan Yang (2026), [*Intra-city scale graph neural networks enhance short-term air temperature forecasting*](https://doi.org/10.5194/acp-26-947-2026), Atmospheric Chemistry and Physics, 26, 947–961. The [attribution notice](../NOTICE) describes the archived material, license and changes.
+If you find this work useful, please cite Han Wang, Jianheng Tang, Jize Zhang and Jiachuan Yang (2026), [*Intra-city scale graph neural networks enhance short-term air temperature forecasting*](https://doi.org/10.5194/acp-26-947-2026), *Atmospheric Chemistry and Physics*, 26, 947–961. See [NOTICE](../NOTICE) for full attribution details and a summary of changes from the archived scripts.
 
-Run the tests from the repository root with `python -m pytest -q`. The demo was tested on Linux CPU with Python 3.10, NumPy 2.2.6, PyTorch 2.9.0, PyTorch Geometric 2.7.0 and Optuna 4.8.0.
+To run the test suite from the repository root, use `python -m pytest -q`. The demo numbers above were checked on Linux CPU with Python 3.10, NumPy 2.2.6, PyTorch 2.9.0, PyTorch Geometric 2.7.0 and Optuna 4.8.0.

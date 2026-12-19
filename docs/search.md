@@ -2,21 +2,23 @@
 
 [IntraCityGNN](README.md) · [Hourly station data](data.md)
 
-The search minimizes validation RMSE in °C. Each model family gets its own Optuna study and output directory. Within a family, trials vary both the temporal context and the model. Graph models also vary the station neighborhood.
+The search optimizes validation RMSE in °C, keeping each model family in its own Optuna study and output folder. Within a family, trials explore both temporal lookback and architecture size, and the two graph families also tune the station neighborhood.
 
-## Choose a search budget
+## Choosing a search budget
+
+For a quick CPU test, start with the compact `demo` profile:
 
 ```sh
 python -m intracity_gnn.search --family gat --profile demo --trials 4 --top 2 --epochs 5 --output runs/gat-small
 ```
 
-The short profile is suitable for trying the code on a CPU. For a larger experiment, replace the input, set the budget and use the wider ranges. The following example can take substantial compute time.
+For a full multi-year experiment on GPU, swap in your dataset, increase the budget and switch to `--profile wide` (expect a run like the one below to take substantial compute time):
 
 ```sh
 python -m intracity_gnn.search --family gsage --data data/MetData_201501202201.npy --profile wide --trials 100 --top 10 --epochs 500 --patience 30 --device cuda:0 --output runs/gsage-wide
 ```
 
-The [search implementation](../intracity_gnn/search.py) uses Optuna's tree-structured Parzen estimator (TPE). The first half of the trial budget, rounded down and bounded to 1–10 trials, uses random initialization. The remaining proposals use preceding validation results. Four trials therefore include two adaptive proposals. A single trial is a sampled fit. The sampler uses `--seed` and model seeds advance by trial index.
+The [search script](../intracity_gnn/search.py) uses Optuna's tree-structured Parzen estimator (TPE). The first half of the budget (rounded down and clamped to 1–10 trials) draws random startup proposals, and the remaining trials adapt to earlier validation scores. A 4-trial run therefore includes two adaptive proposals, while a 1-trial run is simply a single random draw. The sampler uses `--seed`, while per-trial model seeds advance by trial index.
 
 | Parameter | `demo` | `wide` | Applies to |
 |---|---:|---:|---|
@@ -31,38 +33,38 @@ The [search implementation](../intracity_gnn/search.py) uses Optuna's tree-struc
 | Attention heads | 1–3 | 1–12 | GATv2 |
 | Attention dropout | 0–0.15 | 0–0.30 | GATv2 |
 
-History, hidden width, learning rate and post-layer dropout use logarithmic sampling. History is capped by the available training rows. The neighbor count cannot exceed the number of other stations. Post-layer dropout follows every graph layer, including the final one. Attention dropout acts on GATv2 attention weights. The fixed six-hour target and validation hours remain the same across trials.
+History, hidden width, learning rate and post-layer dropout are sampled on a log scale. History is automatically capped by the available training rows, and neighbor count cannot exceed the number of other stations. Note that post-layer dropout sits after *every* graph layer (including the final one), while attention dropout acts directly on GATv2's attention weights. Because every trial evaluates on the exact same six-hour target windows, validation scores stay directly comparable across different history lengths.
 
 ## How selection works
 
-1. Train each configuration with Adam on normalized mean squared error. `weight_decay=0.0005` applies to all trainable parameters, including PReLU and batch-normalization parameters. The learning rate decays by a factor of 0.99 per epoch. Stop after the chosen patience without improvement.
-2. Restore the checkpoint with the lowest validation RMSE. Save validation predictions, timestamps, observations and settings for every completed trial.
-3. Check that the trials use the same network and validation targets. Rank by pooled validation RMSE, breaking ties by trial name. Save the ranking to `trials.csv`.
-4. Evaluate only the selected checkpoints on the test period. Average the forecasts at each valid time, station and lead with equal weights. Score the resulting forecast cube.
+1. Train each candidate with Adam on normalized MSE (`weight_decay=0.0005` applies across all trainable parameters, including PReLU slopes and batch-normalization parameters), decaying the learning rate by `0.99` each epoch and stopping early once validation RMSE stops improving for `--patience` epochs.
+2. Restore the checkpoint from the lowest validation RMSE epoch, and save validation predictions, timestamps, observations and settings for every completed trial.
+3. Verify that all completed trials share the same station layout and validation targets, rank them by pooled validation RMSE (breaking ties by trial name), and write the full ranking to `trials.csv`.
+4. Evaluate *only* the selected `--top` checkpoints on the held-out test period, average their predictions with equal weight at every valid time, station and lead, and score the resulting ensemble cube.
 
-The **mean member RMSE** averages individual scores. The **ensemble RMSE** scores the mean prediction. Pooled RMSE takes the square root after averaging squared errors over all origins, stations and leads. Mean station RMSE takes the square root separately at each station and then averages. Bias is forecast minus observation.
+In `search.json`, **mean member RMSE** averages the individual members' RMSEs, whereas **ensemble RMSE** scores the averaged forecast itself. **Pooled RMSE** takes the square root after averaging squared errors across all origins, stations and leads together, while **mean station RMSE** computes each station's RMSE first and averages across stations. **Bias** is forecast minus observation.
 
-## Failed trials and interrupted searches
+## Handling failed trials and interrupted runs
 
-A non-finite training loss or validation prediction marks that trial as failed. It consumes one trial from the budget. The search continues and ranks only completed fits. If fewer than `--top` succeed, the command writes `trials.csv` and stops before testing. Check the failure messages and start a new search with an appropriate budget. Configuration errors and other exceptions propagate immediately.
+If a trial diverges to a non-finite training loss or validation prediction, it is marked as failed and counts against the trial budget, while the search keeps going and ranks only the completed fits. If fewer than `--top` trials finish cleanly, the script writes `trials.csv` and stops before touching the test split so you can inspect the failure messages and adjust the budget or search settings. Configuration errors and other non-numerical exceptions still raise immediately.
 
-For an interrupted `search`, keep the entire output directory, including `study.sqlite3`. Stop the previous process before resuming. Repeat the original command with `--resume`, for example after interrupting the small GAT run above.
+If a long search gets interrupted midway, keep the whole output directory intact (including `study.sqlite3`), make sure the old process has exited, and re-run the exact same command with `--resume`:
 
 ```sh
 python -m intracity_gnn.search --family gat --profile demo --trials 4 --top 2 --epochs 5 --output runs/gat-small --resume
 ```
 
-The trial count is the original total budget. Use the same input file, settings and device. The local database records the resolved input path and modification time. Keep it private. A resumed run retains successful trials and gives replacement fits new trial numbers. Partial trial directories remain on disk and cannot enter the ensemble. Completed searches require a new output directory for further experiments.
+Pass the original total `--trials` budget along with the same input file, settings and device. Note that `study.sqlite3` stores your resolved local input path and file modification timestamp, so avoid committing or sharing it. Resuming keeps every completed trial and gives replacement runs fresh trial numbers; any half-written trial folders stay on disk and are excluded from the ensemble. Once a search has finished (`search.json` exists), start a fresh output directory for new experiments.
 
-On resume, the sampler uses the stored history with a seed offset by the prior trial count. Later proposals can differ from an uninterrupted run. The demo CLI limits PyTorch CPU threads to two. GPU scatter reductions may vary across runs even with the same seed.
+Because SQLite stores trial history rather than the sampler's internal RNG stream, a resumed run offsets the TPE seed by the prior trial count, so subsequent proposals can differ slightly from an uninterrupted run. Also keep in mind that the `demo` CLI caps PyTorch CPU threads at two, whereas GPU scatter reductions can vary slightly across runs even under the same seed.
 
-## Reuse the results
+## Reusing saved results
 
 ```sh
 python -m intracity_gnn.ensemble --runs runs/gat-small
 python -m intracity_gnn.infer runs/gat-small --output runs/gat-forecast.csv
 ```
 
-The ensemble command uses the search's selected count by default. A smaller `--top` recomputes scores for a subset of those tested members. Changing the ensemble size after inspecting test scores makes the comparison exploratory. Choose the size before testing for a held-out estimate.
+By default, `ensemble` uses the search's original `--top` count; passing a smaller `--top` lets you rescore a smaller subset of those already-tested members. Just remember that tuning ensemble size *after* looking at test scores turns the comparison exploratory, so pick your `--top` ahead of testing if you want a clean held-out estimate.
 
-You can also train separate trials with `intracity_gnn.train` under a common parent directory and pass that parent to `ensemble --runs`. Every standalone fit includes a test evaluation. Use the search command when you need to defer all testing until selection is complete.
+You can also group standalone `intracity_gnn.train` runs under one parent folder and pass that folder to `ensemble --runs`. The catch is that standalone training evaluates on the test split immediately, so use `intracity_gnn.search` whenever you want to keep test evaluation strictly deferred until selection is frozen.

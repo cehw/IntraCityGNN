@@ -34,7 +34,7 @@ Here is what an example CPU run with seed 42 produces (RMSE in °C, pooling ever
 | GraphSAGE ensemble | 1.683 | 2.236 | 2.743 | 2.357 |
 | GATv2 ensemble | 2.008 | 2.575 | 3.047 | 2.586 |
 
-On this short winter week, plain persistence still wins at the 1-hour lead, while the three neural ensembles pull ahead by 3–6 hours. Of course, a single test day cannot establish seasonal skill, so treat this table as a sanity check rather than a benchmark (and expect minor drift across PyTorch versions or hardware).
+On this short winter week, plain persistence still wins at the 1-hour lead. At 3 hours, LSTM and GraphSAGE pull ahead of persistence, and at 6 hours all three neural ensembles beat it. Of course, a single test day cannot establish seasonal skill, so treat this table as a sanity check rather than a benchmark (and expect minor drift across PyTorch versions or hardware).
 
 ## How the models work
 

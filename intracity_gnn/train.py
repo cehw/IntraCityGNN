@@ -169,7 +169,7 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__)
     common_options(p)
     p.add_argument("--history", type=int, default=12)
-    p.add_argument("--neighbors", type=int, help="Other stations per source (default up to 4)")
+    p.add_argument("--neighbors", type=int, help="Nearest neighbors (k), excluding self (default up to 4)")
     p.add_argument("--hidden", type=int, default=32)
     p.add_argument("--layers", type=int, default=2)
     p.add_argument("--heads", type=int, default=2)

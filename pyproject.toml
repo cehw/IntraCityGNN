@@ -17,6 +17,7 @@ dependencies = ["numpy>=1.24", "torch>=2.4", "torch-geometric>=2.6", "optuna>=4,
 test = ["pytest>=7"]
 
 [project.urls]
+Repository = "https://github.com/cehw/IntraCityGNN"
 Paper = "https://doi.org/10.5194/acp-26-947-2026"
 "Original archive" = "https://doi.org/10.5281/zenodo.17900788"
 
